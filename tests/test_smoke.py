@@ -72,7 +72,7 @@ class SmokeTest(unittest.TestCase):
         self.assertEqual(out.returncode, 0)
         text = out.stdout
         self.assertIn("## Features", text)
-        self.assertIn("- add login form (", text)
+        self.assertIn("- **auth:** add login form (", text)
         self.assertIn("## Fixes", text)
         self.assertIn("- crash on empty input (", text)
         # docs collapsed into "Other changes" by default
@@ -124,6 +124,47 @@ class SmokeTest(unittest.TestCase):
         self.assertEqual(data["groups"][0]["entries"][0]["subject"], "one")
         self.assertRegex(data["groups"][0]["entries"][0]["sha"], r"^[0-9a-f]{7}$")
 
+    def test_scope_style_and_breaking_metadata(self):
+        self.commit("chore: baseline")
+        self.tag("v0.1.0")
+        self.commit("feat(auth): add login")
+        self.commit("fix(): empty scope")
+        self.commit("style: format code")
+        self.commit("refactor(api): change API", body="BREAKING CHANGE:  migrate clients  ")
+        self.commit("feat!: remove old API")
+        text = self.run_cli("v0.1.0", "HEAD").stdout
+        self.assertIn("- **auth:** add login (", text)
+        self.assertIn("- empty scope (", text)
+        self.assertIn("  - BREAKING: migrate clients", text)
+        self.assertIn("## Other changes", text)
+        self.assertNotIn("## Style", text)
+        verbose = self.run_cli("v0.1.0", "HEAD", "--verbose").stdout
+        self.assertIn("## Style", verbose)
+        data = json.loads(self.run_cli("v0.1.0", "HEAD", "--json").stdout)
+        entries = {e["subject"]: e for g in data["groups"] for e in g["entries"]}
+        self.assertEqual(entries["add login"]["scope"], "auth")
+        self.assertEqual(entries["add login"]["type"], "feat")
+        self.assertFalse(entries["add login"]["breaking"])
+        self.assertIsNone(entries["empty scope"]["scope"])
+        self.assertEqual(entries["format code"]["type"], "style")
+        self.assertTrue(entries["change API"]["breaking"])
+        self.assertEqual(entries["change API"]["breaking_description"], "migrate clients")
+        self.assertTrue(entries["remove old API"]["breaking"])
+        self.assertIsNone(entries["remove old API"]["breaking_description"])
+
+    def test_empty_range_json(self):
+        self.commit("feat: first")
+        self.tag("v1.0.0")
+        self.commit("fix: later")
+        self.tag("v2.0.0")
+        out = self.run_cli("v2.0.0", "v1.0.0", "--json", "--title", "Release")
+        self.assertEqual(out.returncode, 0)
+        data = json.loads(out.stdout)
+        self.assertEqual(data["groups"], [])
+        self.assertEqual(data["version"], "Release")
+        self.assertRegex(data["date"], r"^\d{4}-\d{2}-\d{2}$")
+        self.assertEqual((data["from"], data["to"]), ("v2.0.0", "v1.0.0"))
+
     def test_title_heading(self):
         self.commit("feat: one")
         self.tag("v0.1.0")
@@ -135,7 +176,7 @@ class SmokeTest(unittest.TestCase):
     def test_version_flag_prints_tool_version(self):
         out = self.run_cli("--version")
         self.assertEqual(out.returncode, 0)
-        self.assertEqual(out.stdout.strip(), "1.0.0")
+        self.assertEqual(out.stdout.strip(), "1.1.0")
 
     def test_breaking_needs_footer_line(self):
         # "breaking change" mentioned in prose is NOT a breaking change.
@@ -213,7 +254,7 @@ class SmokeTest(unittest.TestCase):
         self.commit("feat(api): add endpoint")
         self.commit("feat: plain one")
         out = self.run_cli("v0.1.0", "HEAD")
-        self.assertIn("- add endpoint (", out.stdout)
+        self.assertIn("- **api:** add endpoint (", out.stdout)
         self.assertIn("- plain one (", out.stdout)
 
 
