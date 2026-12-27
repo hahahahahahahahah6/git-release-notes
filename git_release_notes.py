@@ -9,7 +9,7 @@ Zero dependencies, works fully offline. Run inside any git repo:
 Defaults: `from` = most recent tag reachable from HEAD, `to` = HEAD.
 
 Conventional-commit subjects (feat, fix, docs, chore, refactor, perf,
-test, build, ci) are grouped into fixed sections; `!` markers and
+test, build, ci, style) are grouped into fixed sections; `!` markers and
 BREAKING CHANGE footers get their own "Breaking Changes" section.
 """
 
@@ -22,7 +22,7 @@ import re
 import subprocess
 import sys
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 KNOWN_TYPES = (
     "feat",
@@ -30,6 +30,7 @@ KNOWN_TYPES = (
     "docs",
     "chore",
     "refactor",
+    "style",
     "perf",
     "test",
     "build",
@@ -44,6 +45,7 @@ GROUP_ORDER = [
     ("docs", "Documentation"),
     ("chore", "Chores"),
     ("refactor", "Refactors"),
+    ("style", "Style"),
     ("perf", "Performance"),
     ("test", "Tests"),
     ("build", "Build"),
@@ -59,7 +61,7 @@ _SUBJECT_RE = re.compile(
 )
 # Only a footer line counts: "BREAKING CHANGE:" / "BREAKING-CHANGE:" at the
 # start of a line. A mere mention ("this is not a breaking change") does not.
-_BREAKING_RE = re.compile(r"(?m)^BREAKING[- ]CHANGE:", re.IGNORECASE)
+_BREAKING_RE = re.compile(r"(?m)^BREAKING[- ]CHANGE:([^\r\n]*)", re.IGNORECASE)
 
 
 class GitError(RuntimeError):
@@ -121,16 +123,16 @@ def _same_commit(a, b):
 
 
 def parse_subject(subject):
-    """Split a conventional-commit subject into (type, bang, clean_text)."""
+    """Split a conventional-commit subject into type, scope, bang, and text."""
     m = _SUBJECT_RE.match(subject)
     if not m:
-        return None, False, subject
+        return None, None, False, subject
     ctype = m.group("type").lower()
     if ctype not in KNOWN_TYPES:
         # Not a type we group on: keep the whole subject, treat as "other".
-        return None, False, subject
+        return None, None, False, subject
     text = m.group("subject").strip() or subject
-    return ctype, bool(m.group("bang")), text
+    return ctype, (m.group("scope")[1:-1] or None) if m.group("scope") else None, bool(m.group("bang")), text
 
 
 def collect_commits(from_ref, to_ref):
@@ -152,14 +154,18 @@ def collect_commits(from_ref, to_ref):
         if len(parts) < 4:
             continue
         full, short, subject, body = parts[0], parts[1], parts[2], parts[3]
-        ctype, bang, text = parse_subject(subject)
-        breaking = bang or bool(_BREAKING_RE.search(body))
+        ctype, scope, bang, text = parse_subject(subject)
+        footer = _BREAKING_RE.search(body)
+        breaking = bang or bool(footer)
+        breaking_description = (footer.group(1).strip() or None) if footer else None
         commits.append(
             {
                 "sha": full,
                 "short": short,
                 "type": ctype,
+                "scope": scope,
                 "breaking": breaking,
+                "breaking_description": breaking_description,
                 "text": text,
             }
         )
@@ -198,7 +204,10 @@ def render_markdown(groups, title=None, date=None):
         lines.append(f"## {heading}")
         lines.append("")
         for e in entries:
-            lines.append(f"- {e['text']} ({e['short']})")
+            scope = f"**{e['scope']}:** " if e["scope"] else ""
+            lines.append(f"- {scope}{e['text']} ({e['short']})")
+            if e["breaking_description"]:
+                lines.append(f"  - BREAKING: {e['breaking_description']}")
         lines.append("")
     return "\n".join(lines).rstrip() + "\n"
 
@@ -214,7 +223,10 @@ def render_json(groups, from_ref, to_ref, title=None, date=None):
                 {
                     "name": heading,
                     "entries": [
-                        {"subject": e["text"], "sha": e["short"]}
+                        {"subject": e["text"], "sha": e["short"],
+                         "scope": e["scope"], "type": e["type"],
+                         "breaking": e["breaking"],
+                         "breaking_description": e["breaking_description"]}
                         for e in entries
                     ],
                 }
@@ -305,7 +317,7 @@ def main(argv=None):
                 print(f"error: {exc}", file=sys.stderr)
                 sys.exit(2)
 
-    if not commits:
+    if not commits and not args.json:
         print("No changes.")
         return 0
 
