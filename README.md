@@ -32,7 +32,7 @@ git-release-notes [from] [to] [--verbose] [--json] [--title v1.2.0]
 
 - `from` defaults to the most recent tag reachable from HEAD, `to` defaults to HEAD.
 - Must run inside a git repo (friendly error, exit 2, otherwise).
-- No commits in range → prints `No changes.`, exit 0. (If the range is
+- No commits in range → prints `No changes.` (or JSON with `groups: []` when using `--json`), exit 0. (If the range is
   empty only because the tag sits on HEAD — e.g. you just tagged — it
   falls back to the previous tag instead.)
 
@@ -46,7 +46,7 @@ $ git-release-notes
 
 ## Features
 
-- add login form (e4b7d21)
+- **auth:** add login form (e4b7d21)
 - dark mode toggle (7c0a55f)
 
 ## Fixes
@@ -72,11 +72,15 @@ git-release-notes | pbcopy               # pipe it into your release page
 
 Conventional-commit parsing:
 
-- Grouped types: `feat`, `fix`, `docs`, `chore`, `refactor`, `perf`, `test`, `build`, `ci`
-- `feat(scope): subject` → subject with the prefix stripped
+- Grouped types: `feat`, `fix`, `docs`, `chore`, `refactor`, `style`, `perf`, `test`, `build`, `ci`
+- `feat(auth): add login` → `- **auth:** add login (sha)`; an empty scope is omitted.
 - `!` marker, or a `BREAKING CHANGE:` / `BREAKING-CHANGE:` footer line →
   goes in **Breaking Changes** (first section). A mere mention of
-  "breaking change" in prose does not count.
+  "breaking change" in prose does not count. Footer text after the colon is
+  shown below the entry as `  - BREAKING: <description>`.
+- JSON entries contain `subject`, `sha`, `scope`, `type`, `breaking`, and
+  `breaking_description`. Missing scopes, types, and descriptions are `null`;
+  `breaking` is a boolean and `subject` excludes the conventional prefix.
 - Everything else collapses into **Other changes** unless `--verbose` splits it out
 
 ## Differentiation
